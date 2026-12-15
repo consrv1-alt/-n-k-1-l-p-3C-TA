@@ -115,8 +115,11 @@
                         <li>Chọn <b>"Mở bằng trình duyệt"</b> (Google Chrome hoặc Safari).</li>
                     </ol>
                     <div class="mt-3 flex flex-wrap items-center gap-2">
+                        <button onclick="openInExternalBrowser()" class="bg-blue-600 hover:bg-blue-700 text-white font-extrabold px-4 py-2 rounded-xl text-xs sm:text-sm flex items-center gap-2 shadow-sm transition">
+                            <i class="fa-solid fa-arrow-up-right-from-square"></i> Mở ngay bằng Chrome / Safari
+                        </button>
                         <button onclick="copyCurrentLink()" class="bg-rose-600 hover:bg-rose-700 text-white font-extrabold px-4 py-2 rounded-xl text-xs sm:text-sm flex items-center gap-2 shadow-sm transition">
-                            <i class="fa-solid fa-copy"></i> Sao chép link để mở ngoài Chrome/Safari
+                            <i class="fa-solid fa-copy"></i> Sao chép link
                         </button>
                     </div>
                 </div>
@@ -378,25 +381,42 @@
         }
 
         // --- NHẬN DIỆN TRÌNH DUYỆT ZALO / FACEBOOK IN-APP ---
-        function checkInAppBrowser() {
+        function isInAppBrowser() {
             const ua = navigator.userAgent || navigator.vendor || window.opera;
-            const isInApp = /Zalo|FBAN|FBAV|Instagram|Line|MicroMessenger/i.test(ua);
-            if (isInApp) {
+            return /Zalo|FBAN|FBAV|Instagram|Line|MicroMessenger|wv/i.test(ua);
+        }
+
+        function checkInAppBrowser() {
+            if (isInAppBrowser()) {
                 const banner = document.getElementById('inapp-warning');
                 if (banner) banner.classList.remove('hidden');
             }
         }
 
+        // --- MỞ TRÌNH DUYỆT NGOÀI (CHROME / SAFARI) ---
+        function openInExternalBrowser() {
+            const targetUrl = "https://www.ecohome.id.vn/%C3%B4n-ta-thi-k%E1%BB%B3-1-l%E1%BB%9Bp-3c";
+            const ua = navigator.userAgent || "";
+            if (/Android/i.test(ua)) {
+                // Tự động kích hoạt mở Chrome trên Android
+                window.location.href = "intent://www.ecohome.id.vn/%C3%B4n-ta-thi-k%E1%BB%B3-1-l%E1%BB%9Bp-3c#Intent;scheme=https;package=com.android.chrome;end";
+            } else {
+                // iOS yêu cầu thao tác bấm góc phải hoặc copy link
+                copyCurrentLink();
+                showToast("Trên iPhone: Ba mẹ bấm biểu tượng Safari (la bàn) hoặc dấu ••• ở góc phải màn hình nhé!", "🧭");
+            }
+        }
+
         // --- SAO CHÉP LINK AN TOÀN ---
         function copyCurrentLink() {
-            const url = window.location.href;
+            const url = "https://www.ecohome.id.vn/%C3%B4n-ta-thi-k%E1%BB%B3-1-l%E1%BB%9Bp-3c";
             const tempInput = document.createElement('input');
             tempInput.value = url;
             document.body.appendChild(tempInput);
             tempInput.select();
             tempInput.setSelectionRange(0, 99999);
             try {
-                https://www.ecohome.id.vn/%C3%B4n-ta-thi-k%E1%BB%B3-1-l%E1%BB%9Bp-3c('copy');
+                document.execCommand('copy');
                 showToast("Đã sao chép link! Ba mẹ dán vào Chrome/Safari nhé.", "📋");
             } catch (err) {
                 showToast("Hãy bấm dấu 3 chấm góc trên để mở bằng trình duyệt nhé!", "💡");
@@ -404,8 +424,10 @@
             document.body.removeChild(tempInput);
         }
 
-        // --- PHÁT ÂM TEXT-TO-SPEECH (TỐI ƯU MOBILE) ---
+        // --- PHÁT ÂM THANH ĐA TẦNG (CHỐNG CHẶN TRÊN ZALO WEBVIEW) ---
         let cachedVoices = [];
+        let fallbackAudio = new Audio();
+
         if ('speechSynthesis' in window) {
             const loadVoices = () => {
                 cachedVoices = window.speechSynthesis.getVoices();
@@ -414,41 +436,60 @@
             window.speechSynthesis.onvoiceschanged = loadVoices;
         }
 
+        function playFallbackTTS(cleanText) {
+            try {
+                fallbackAudio.pause();
+                // Sử dụng luồng âm thanh HTML5 Audio để vượt qua hạn chế Web Speech API của Zalo
+                const encoded = encodeURIComponent(cleanText);
+                fallbackAudio.src = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=en&q=${encoded}`;
+                fallbackAudio.play().catch(() => {
+                    showToast("Zalo đang khóa âm thanh! Ba mẹ bấm 'Mở ngay bằng Chrome / Safari' ở trên nhé.", "🔇");
+                });
+            } catch (err) {
+                showToast("Ba mẹ hãy mở link bằng Chrome hoặc Safari để nghe âm thanh chuẩn nhé!", "⚠️");
+            }
+        }
+
         function speak(text, rate = 0.88) {
-            if (!('speechSynthesis' in window)) {
-                showToast("Trình duyệt không hỗ trợ phát âm. Hãy mở bằng Chrome/Safari!", "⚠️");
+            const cleanText = text.replace(/\//g, ' or ').trim();
+
+            // Nếu đang ở trong Zalo / WebView, ưu tiên dùng HTML5 Audio để phát tiếng trực tiếp
+            if (isInAppBrowser() || !('speechSynthesis' in window)) {
+                playFallbackTTS(cleanText);
                 return;
             }
+
             try {
                 window.speechSynthesis.cancel();
-                // Đánh thức audio engine trên iOS/Android
                 if (window.speechSynthesis.paused) {
                     window.speechSynthesis.resume();
                 }
 
-                const cleanText = text.replace(/\//g, ' or ');
                 const utterance = new SpeechSynthesisUtterance(cleanText);
                 utterance.lang = 'en-US';
                 utterance.rate = rate;
                 utterance.pitch = 1.05;
 
-                // Ưu tiên chọn giọng tiếng Anh bản xứ nếu có
                 const voices = cachedVoices.length ? cachedVoices : window.speechSynthesis.getVoices();
                 const enVoice = voices.find(v => v.lang.includes('en-US')) || voices.find(v => v.lang.includes('en'));
                 if (enVoice) {
                     utterance.voice = enVoice;
                 }
 
-                utterance.onerror = () => {
-                    const ua = navigator.userAgent || '';
-                    if (/Zalo|FBAN|FBAV/i.test(ua)) {
-                        showToast("Zalo đang chặn loa! Bấm dấu 3 chấm góc trên -> Mở bằng trình duyệt nhé.", "🔇");
-                    }
-                };
+                let started = false;
+                utterance.onstart = () => { started = true; };
+                utterance.onerror = () => { playFallbackTTS(cleanText); };
 
                 window.speechSynthesis.speak(utterance);
+
+                // Nếu sau 600ms trình duyệt không phát tiếng (lỗi kẹt của WebView), tự động chuyển sang Audio MP3
+                setTimeout(() => {
+                    if (!started && !window.speechSynthesis.speaking) {
+                        playFallbackTTS(cleanText);
+                    }
+                }, 600);
             } catch (e) {
-                showToast("Không phát được âm thanh, ba mẹ hãy mở bằng Chrome/Safari nhé!", "⚠️");
+                playFallbackTTS(cleanText);
             }
         }
 
