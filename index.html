@@ -99,6 +99,30 @@
             <span>Trình duyệt của bạn chưa hỗ trợ chấm điểm giọng nói trực tiếp. Bạn vẫn có thể bấm nút <b>Loa</b> để nghe mẫu và tự luyện đọc nhé! (Khuyên dùng Google Chrome).</span>
         </div>
 
+        <!-- In-App Browser (Zalo/Messenger) Warning Banner -->
+        <div id="inapp-warning" class="hidden bg-rose-50 border-2 border-rose-300 p-4 rounded-2xl mb-6 text-rose-900 shadow-sm">
+            <div class="flex items-start gap-3">
+                <div class="bg-rose-500 text-white w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-xl mt-0.5">
+                    <i class="fa-solid fa-volume-xmark"></i>
+                </div>
+                <div class="flex-1">
+                    <h3 class="font-black text-base text-rose-800">Lưu ý khi mở link từ Zalo / Facebook:</h3>
+                    <p class="text-sm mt-1 leading-relaxed">
+                        Trình duyệt bên trong Zalo đang chặn <b>Loa phát âm</b> và <b>Micro</b> của bé. Để nghe được tiếng Anh chuẩn, ba mẹ hãy:
+                    </p>
+                    <ol class="text-sm font-bold mt-2 space-y-1 list-decimal list-inside text-rose-950 bg-white/80 p-3 rounded-xl border border-rose-200">
+                        <li>Bấm vào biểu tượng <span class="bg-slate-200 px-1.5 py-0.5 rounded text-xs font-black">⋮</span> hoặc <span class="bg-slate-200 px-1.5 py-0.5 rounded text-xs font-black">•••</span> ở góc trên cùng bên phải màn hình.</li>
+                        <li>Chọn <b>"Mở bằng trình duyệt"</b> (Google Chrome hoặc Safari).</li>
+                    </ol>
+                    <div class="mt-3 flex flex-wrap items-center gap-2">
+                        <button onclick="copyCurrentLink()" class="bg-rose-600 hover:bg-rose-700 text-white font-extrabold px-4 py-2 rounded-xl text-xs sm:text-sm flex items-center gap-2 shadow-sm transition">
+                            <i class="fa-solid fa-copy"></i> Sao chép link để mở ngoài Chrome/Safari
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <!-- Dynamic Content Area -->
         <div id="content-area" class="space-y-6">
             <!-- Rendered by JS -->
@@ -353,19 +377,79 @@
             });
         }
 
-        // --- PHÁT ÂM TEXT-TO-SPEECH ---
+        // --- NHẬN DIỆN TRÌNH DUYỆT ZALO / FACEBOOK IN-APP ---
+        function checkInAppBrowser() {
+            const ua = navigator.userAgent || navigator.vendor || window.opera;
+            const isInApp = /Zalo|FBAN|FBAV|Instagram|Line|MicroMessenger/i.test(ua);
+            if (isInApp) {
+                const banner = document.getElementById('inapp-warning');
+                if (banner) banner.classList.remove('hidden');
+            }
+        }
+
+        // --- SAO CHÉP LINK AN TOÀN ---
+        function copyCurrentLink() {
+            const url = window.location.href;
+            const tempInput = document.createElement('input');
+            tempInput.value = url;
+            document.body.appendChild(tempInput);
+            tempInput.select();
+            tempInput.setSelectionRange(0, 99999);
+            try {
+                document.execCommand('copy');
+                showToast("Đã sao chép link! Ba mẹ dán vào Chrome/Safari nhé.", "📋");
+            } catch (err) {
+                showToast("Hãy bấm dấu 3 chấm góc trên để mở bằng trình duyệt nhé!", "💡");
+            }
+            document.body.removeChild(tempInput);
+        }
+
+        // --- PHÁT ÂM TEXT-TO-SPEECH (TỐI ƯU MOBILE) ---
+        let cachedVoices = [];
+        if ('speechSynthesis' in window) {
+            const loadVoices = () => {
+                cachedVoices = window.speechSynthesis.getVoices();
+            };
+            loadVoices();
+            window.speechSynthesis.onvoiceschanged = loadVoices;
+        }
+
         function speak(text, rate = 0.88) {
             if (!('speechSynthesis' in window)) {
-                showToast("Trình duyệt không hỗ trợ phát âm", "⚠️");
+                showToast("Trình duyệt không hỗ trợ phát âm. Hãy mở bằng Chrome/Safari!", "⚠️");
                 return;
             }
-            window.speechSynthesis.cancel();
-            const cleanText = text.replace(/\//g, ' or ');
-            const utterance = new SpeechSynthesisUtterance(cleanText);
-            utterance.lang = 'en-US';
-            utterance.rate = rate;
-            utterance.pitch = 1.05;
-            window.speechSynthesis.speak(utterance);
+            try {
+                window.speechSynthesis.cancel();
+                // Đánh thức audio engine trên iOS/Android
+                if (window.speechSynthesis.paused) {
+                    window.speechSynthesis.resume();
+                }
+
+                const cleanText = text.replace(/\//g, ' or ');
+                const utterance = new SpeechSynthesisUtterance(cleanText);
+                utterance.lang = 'en-US';
+                utterance.rate = rate;
+                utterance.pitch = 1.05;
+
+                // Ưu tiên chọn giọng tiếng Anh bản xứ nếu có
+                const voices = cachedVoices.length ? cachedVoices : window.speechSynthesis.getVoices();
+                const enVoice = voices.find(v => v.lang.includes('en-US')) || voices.find(v => v.lang.includes('en'));
+                if (enVoice) {
+                    utterance.voice = enVoice;
+                }
+
+                utterance.onerror = () => {
+                    const ua = navigator.userAgent || '';
+                    if (/Zalo|FBAN|FBAV/i.test(ua)) {
+                        showToast("Zalo đang chặn loa! Bấm dấu 3 chấm góc trên -> Mở bằng trình duyệt nhé.", "🔇");
+                    }
+                };
+
+                window.speechSynthesis.speak(utterance);
+            } catch (e) {
+                showToast("Không phát được âm thanh, ba mẹ hãy mở bằng Chrome/Safari nhé!", "⚠️");
+            }
         }
 
         // --- HIỂN THỊ THÔNG BÁO ---
@@ -886,6 +970,7 @@
 
         // --- KHỞI CHẠY BAN ĐẦU ---
         window.onload = () => {
+            checkInAppBrowser();
             document.getElementById('star-count').innerText = stars;
             renderTabs();
             renderContent();
